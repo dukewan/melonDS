@@ -314,7 +314,9 @@ void GPU::DoSavestate(Savestate* file) noexcept
 
 void GPU::SetRenderer(std::unique_ptr<Renderer>&& renderer) noexcept
 {
-    SyncAllVRAMCaptures();
+    // The constructor sets the first renderer: there is none yet to sync captures with
+    if (Rend)
+        SyncAllVRAMCaptures();
 
     bool good = false;
     if (renderer)
