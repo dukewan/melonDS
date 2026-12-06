@@ -57,6 +57,7 @@ public:
 
     void DrawScanline(u32 line) override;
     void DrawSprites(u32 line) override;
+    bool CanSkipDraw() const override { return true; }
 
     void VBlank() override {};
     void VBlankEnd() override {};

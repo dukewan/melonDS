@@ -109,6 +109,12 @@ void SoftRenderer::DrawScanline(u32 line)
 
     // the position used for drawing operations is based on VCOUNT
     line = GPU.VCount;
+    if (GPU.SkipDraw)
+    {
+        // a skipped frame: only take the 3D line, so the threaded 3D renderer stays in step
+        if (line < 192) Rend3D->GetLine(line);
+        return;
+    }
     if (line < 192)
     {
         // retrieve 3D output
@@ -159,6 +165,8 @@ void SoftRenderer::DrawScanline(u32 line)
 
 void SoftRenderer::DrawSprites(u32 line)
 {
+    // line 0 is drawn at the end of a frame for the next one, which may not be skipped
+    if (GPU.SkipDraw && line != 0) return;
     Rend2D_A->DrawSprites(line);
     Rend2D_B->DrawSprites(line);
 }

@@ -1186,7 +1186,10 @@ void GPU::StartHBlank(u32 line) noexcept
 
 void GPU::FinishFrame(u32 lines) noexcept
 {
-    Rend->SwapBuffers();
+    // A skipped frame leaves the last drawn picture in front.
+    if (!SkipDraw) Rend->SwapBuffers();
+    LastFrameSkipped = SkipDraw;
+    SkipDraw = false;
 
     TotalScanlines = lines;
 
@@ -1268,6 +1271,7 @@ void GPU::StartScanline(u32 line) noexcept
             CaptureEnable = true;
             CheckCaptureStart();
         }
+        SkipDraw = SkipNextFrame && !CaptureEnable && Rend->CanSkipDraw();
     }
     else if (VCount == 192)
     {

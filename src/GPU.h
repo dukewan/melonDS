@@ -635,6 +635,14 @@ public:
     u32 CaptureCnt;
     bool CaptureEnable;
 
+    /// Frameskip (youdian): the frontend asks for the next frame not to be drawn ([SkipNextFrame]) when
+    /// emulation runs behind. Only a renderer that [Renderer::CanSkipDraw] honours it, and never in a
+    /// frame with display capture (games read captured lines back as textures). [SkipDraw] is the frame
+    /// being run; [LastFrameSkipped] tells the frontend the frame it just got is the previous picture.
+    bool SkipNextFrame = false;
+    bool SkipDraw = false;
+    bool LastFrameSkipped = false;
+
     alignas(u64) u8 Palette[2*1024] {};
     alignas(u64) u8 OAM[2*1024] {};
 
@@ -802,6 +810,7 @@ private:
 
     bool RunFIFO = false;
 
+
     u16 VMatch[2] {};
 
     std::unique_ptr<Renderer> Rend = nullptr;
@@ -861,6 +870,7 @@ public:
     // if the renderer uses RAM buffers, they should be 32-bit BGRA, 256x192 for each screen
     virtual bool GetFramebuffers(void** top, void** bottom) = 0;
     virtual void SwapBuffers() { BackBuffer ^= 1; }
+    virtual bool CanSkipDraw() const { return false; }
 
     virtual bool NeedsShaderCompile() { return false; }
     virtual void ShaderCompileStep(int& current, int& count) {}
