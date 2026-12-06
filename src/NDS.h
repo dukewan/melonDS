@@ -566,7 +566,14 @@ public:
     NDS(NDS&&) = delete;
     NDS& operator=(NDS&&) = delete;
 
+#ifdef __ANDROID__
+    // 游典 (libretro, one console a process, run on one thread): a plain global. thread_local is emulated on the
+    // Android API the core targets, and the JIT's slow memory accesses read it on every call (__emutls_get_address,
+    // 2 % of an RK3568's frame in 心金, 12-06).
+    static NDS* Current;
+#else
     static thread_local NDS* Current;
+#endif
 protected:
     explicit NDS(NDSArgs&& args, int type, void* userdata) noexcept;
     virtual u32 GetSavestateConfig();
