@@ -746,7 +746,10 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
                           ((u32)cB << 16) |
                           (alpha << 24);
 
-                *vptr++ = (u16)cS | ((u16)cT << 16);
+                // 游典: through a signed int. A float straight to u16 is undefined below 0: x86 wraps it, ARM
+                // clamps it to 0 — the centre of a quad with negative texture coordinates (repeating ones)
+                // sampled the wrong place and the texture swirled round it (心金 的花、楼梯、告示牌 on Android).
+                *vptr++ = (u32)(u16)(s32)cS | ((u32)(u16)(s32)cT << 16);
 
                 *vptr++ = vtxattr | (zshift << 16);
                 *vptr++ = curtexlayer;
@@ -783,6 +786,9 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
         rp->EdgeIndicesOffset = eidx;
         rp->NumEdgeIndices = 0;
 
+        // 游典: the outline goes round the polygon's own corners — past the centre vertex 'better' splitting
+        // put first (from it, the outline cut through the polygon and missed its last side).
+        if (poly->Type != 1 && poly->NumVertices > 3 && BetterPolygons) vidx_first++;
         u32 vidx_cur = vidx_first;
         for (u32 j = 1; j < poly->NumVertices; j++)
         {
@@ -962,6 +968,31 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
         glStencilMask(0xFF);
 
         i += RenderPolygonBatch(i);
+    }
+
+    // 游典: the gaps between neighbouring polygons filled. The DS draws a polygon's edge pixels as its own
+    // (and fills a T-junction's sliver); GL's fill rule leaves pixels on a seam that neither side covers, the
+    // clear colour showing through as dotted black lines (QQ群: 心金 草地/沙地上的竖线 — at 1x too, never with
+    // the software renderer). Each opaque polygon's outline drawn once more as lines,
+    // only onto pixels no polygon covered (stencil bit 7: the clear plane), so nothing drawn changes.
+    glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+    glStencilMask(0xFF);
+    for (int i = 0; i < NumFinalPolys; )
+    {
+        RendererPolygon* rp = &PolygonList[i];
+
+        if (rp->PolyData->IsShadowMask) { i++; continue; }
+        if (rp->PolyData->Translucent) { i++; continue; }
+
+        if (rp->PolyData->Attr & (1<<14))
+            glDepthFunc(GL_LEQUAL);
+        else
+            glDepthFunc(GL_LESS);
+
+        u32 polyid = (rp->PolyData->Attr >> 24) & 0x3F;
+        glStencilFunc(GL_NOTEQUAL, polyid, 0x80);
+
+        i += RenderPolygonEdgeBatch(i);
     }
 
     // if edge marking is enabled, mark all opaque edges

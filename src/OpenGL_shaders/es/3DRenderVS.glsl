@@ -24,7 +24,9 @@ void main()
 {
     int attr = vPolygonAttr.x;
     int zshift = (attr >> 16) & 31;
-    vec2 _53 = ((vec2(vPosition.xy) * 2.0) / _45.uScreenSize) - vec2(1.0);
+    // 游典: half a pixel on, so GL's pixel centres fall where the DS samples (a pixel's corner): a quad's last
+    // row/column took the texel past its edge (QQ群: 雷顿 人物脸上的方框线), seen at 1x as at 3x.
+    vec2 _53 = (((vec2(vPosition.xy) + vec2(0.5)) * 2.0) / _45.uScreenSize) - vec2(1.0);
     vec4 fpos;
     fpos.x = _53.x;
     fpos.y = _53.y;
