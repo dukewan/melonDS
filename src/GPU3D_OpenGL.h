@@ -45,7 +45,7 @@ public:
     bool Init() override;
     void Reset() override;
 
-    void SetRenderSettings(int scale, bool betterpolygons) noexcept;
+    void SetRenderSettings(int scale, bool betterpolygons, int viewwidth = 256) noexcept;
     void SetBetterPolygons(bool betterpolygons) noexcept;
     void SetScaleFactor(int scale) noexcept;
     [[nodiscard]] bool GetBetterPolygons() const noexcept { return BetterPolygons; }
@@ -140,6 +140,7 @@ private:
     GLint ClearUniformLoc[4] {};
 
     GLint ClearBitmapULoc[2] {};
+    GLint ClearBitmapWideULoc = -1;
     GLuint ClearBitmapTex[2] {};
     u32* ClearBitmap[2] {};
     u8 ClearBitmapDirty {};
@@ -168,12 +169,15 @@ private:
     const u32 EdgeIndicesOffset = 2048 * 30;
 
     int ScaleFactor {};
+    int ViewWidth = 256;
+    bool Resized = true; // the target was made anew: the next frame is drawn though the game's is the same
     bool BetterPolygons {};
     int ScreenW {}, ScreenH {};
 
     GLuint ColorBufferTex {}, DepthBufferTex {}, AttrBufferTex {};
 
     GLuint MainFramebuffer {};
+    GLuint FinalPassFramebuffer {}; // the colour alone: the edge and fog passes read the rest
 
     // PrepareCaptureFrame / GetLine: the frame at 256x192, read back through a pixel buffer.
     GLuint DownscaleTex {}, DownscaleFramebuffer {}, PixelbufferID {};

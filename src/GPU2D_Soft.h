@@ -56,6 +56,10 @@ private:
     alignas(8) u32 BGOBJLine[256*3];
 
     alignas(8) u8 WindowMask[256];
+public:
+    /// A pixel's window bits on the line drawn last (bit 0: BG0, bit 5: colour effects).
+    [[nodiscard]] u8 WindowAt(int x) const noexcept { return WindowMask[x]; }
+private:
 
     alignas(8) u32 OBJLine[256];
     alignas(8) u8 OBJWindow[256];

@@ -318,6 +318,9 @@ void GPU::SetRenderer(std::unique_ptr<Renderer>&& renderer) noexcept
     if (Rend)
         SyncAllVRAMCaptures();
 
+    // A renderer starts with the DS's own view; the one that widens it says so in its settings.
+    GPU3D.SetViewWidth(256);
+
     bool good = false;
     if (renderer)
     {

@@ -23,6 +23,7 @@
 #include <string.h>
 #include "NDS.h"
 #include "GPU.h"
+#include "WideView.h"
 
 namespace melonDS
 {
@@ -157,6 +158,7 @@ bool GLRenderer3D::Init()
         return false;
 
     ClearBitmapULoc[0] = glGetUniformLocation(ClearShaderBitmap, "uClearBitmapOffset");
+    ClearBitmapWideULoc = glGetUniformLocation(ClearShaderBitmap, "uWideRatio");
     ClearBitmapULoc[1] = glGetUniformLocation(ClearShaderBitmap, "uOpaquePolyID");
 
     glUseProgram(ClearShaderBitmap);
@@ -274,6 +276,7 @@ bool GLRenderer3D::Init()
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(IndexBuffer), nullptr, GL_DYNAMIC_DRAW);
 
     glGenFramebuffers(1, &MainFramebuffer);
+    glGenFramebuffers(1, &FinalPassFramebuffer);
 
     // color buffers
     glGenTextures(1, &ColorBufferTex);
@@ -319,6 +322,7 @@ GLRenderer3D::~GLRenderer3D()
     Texcache.Reset();
 
     glDeleteFramebuffers(1, &MainFramebuffer);
+    glDeleteFramebuffers(1, &FinalPassFramebuffer);
     glDeleteFramebuffers(1, &DownscaleFramebuffer);
     glDeleteTextures(1, &DownscaleTex);
     glDeleteBuffers(1, &PixelbufferID);
@@ -351,26 +355,28 @@ void GLRenderer3D::Reset()
 
 void GLRenderer3D::SetBetterPolygons(bool betterpolygons) noexcept
 {
-    SetRenderSettings(ScaleFactor, betterpolygons);
+    SetRenderSettings(ScaleFactor, betterpolygons, ViewWidth);
 }
 
 void GLRenderer3D::SetScaleFactor(int scale) noexcept
 {
-    SetRenderSettings(scale, BetterPolygons);
+    SetRenderSettings(scale, BetterPolygons, ViewWidth);
 }
 
 
-void GLRenderer3D::SetRenderSettings(int scale, bool betterpolygons) noexcept
+void GLRenderer3D::SetRenderSettings(int scale, bool betterpolygons, int viewwidth) noexcept
 {
-    if (betterpolygons == BetterPolygons && scale == ScaleFactor)
+    if (betterpolygons == BetterPolygons && scale == ScaleFactor && viewwidth == ViewWidth)
         return;
 
     // TODO set it for 2D renderer
     //CurGLCompositor.SetScaleFactor(scale);
     ScaleFactor = scale;
+    ViewWidth = viewwidth;
+    Resized = true;
     BetterPolygons = betterpolygons;
 
-    ScreenW = 256 * scale;
+    ScreenW = ViewWidth * scale;
     ScreenH = 192 * scale;
 
     glBindTexture(GL_TEXTURE_2D, ColorBufferTex);
@@ -388,6 +394,10 @@ void GLRenderer3D::SetRenderSettings(int scale, bool betterpolygons) noexcept
     glFramebufferTexture(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, DepthBufferTex, 0);
     glFramebufferTexture(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, AttrBufferTex, 0);
     glDrawBuffers(2, fbassign);
+
+    glBindFramebuffer(GL_FRAMEBUFFER, FinalPassFramebuffer);
+    glFramebufferTexture(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, ColorBufferTex, 0);
+    glDrawBuffers(1, fbassign);
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
@@ -469,6 +479,9 @@ u32* GLRenderer3D::SetupVertex(const Polygon* poly, int vid, const Vertex* vtx, 
         x = vtx->FinalPosition[0];
         y = vtx->FinalPosition[1];
     }
+    // A wider view: the squeezed DS range stretched back over the target, from the finer position at 1x too.
+    if (ViewWidth != WideView::NativeWidth)
+        x = (u32)(((u64)(u32)vtx->HiresPosition[0] * ScaleFactor * ViewWidth) / (16 * WideView::NativeWidth));
 
     // correct nearly-vertical edges that would look vertical on the DS
     /*{
@@ -728,7 +741,10 @@ void GLRenderer3D::BuildPolygons(GLRenderer3D::RendererPolygon* polygons, int np
                 cS *= cW;
                 cT *= cW;
 
-                cX = (cX * ScaleFactor) >> 4;
+                if (ViewWidth != WideView::NativeWidth)
+                    cX = (u32)(((u64)cX * ScaleFactor * ViewWidth) / (16 * WideView::NativeWidth));
+                else
+                    cX = (cX * ScaleFactor) >> 4;
                 cY = (cY * ScaleFactor) >> 4;
 
                 u32 w = (u32)cW;
@@ -1282,6 +1298,11 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
         glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
         glStencilMask(0);
 
+        // 游典: these passes read the depth and attributes as textures, so they aren't drawn with them attached.
+        // That was undefined: an Adreno 740, its frame still in tile memory, read the last frame's, and a game with
+        // its 3D on each screen in turn had the other screen's shapes in its fog (幻影沙漏 片头: 林克 in the sky).
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, FinalPassFramebuffer);
+
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, DepthBufferTex);
         glActiveTexture(GL_TEXTURE1);
@@ -1332,7 +1353,9 @@ void GLRenderer3D::RenderSceneChunk(int y, int h)
 void GLRenderer3D::RenderFrame()
 {
     u8 clrBitmapDirty;
-    if (!Texcache.Update(clrBitmapDirty) && GPU3D.RenderFrameIdentical)
+    const bool resized = Resized;
+    Resized = false;
+    if (!Texcache.Update(clrBitmapDirty) && GPU3D.RenderFrameIdentical && !resized)
     {
         return;
     }
@@ -1483,6 +1506,7 @@ void GLRenderer3D::RenderFrame()
         bitmapoffset[1] = (float)yoff / 256.0;
 
         glUniform2f(ClearBitmapULoc[0], bitmapoffset[0], bitmapoffset[1]);
+        glUniform1f(ClearBitmapWideULoc, (float)ViewWidth / WideView::NativeWidth);
         glUniform1ui(ClearBitmapULoc[1], polyid);
 
         glActiveTexture(GL_TEXTURE0);
@@ -1552,7 +1576,9 @@ void GLRenderer3D::PrepareCaptureFrame()
     glBindFramebuffer(GL_READ_FRAMEBUFFER, MainFramebuffer);
     glReadBuffer(GL_COLOR_ATTACHMENT0);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, DownscaleFramebuffer);
-    glBlitFramebuffer(0, 0, ScreenW, ScreenH, 0, 0, 256, 192, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    // (the DS's own 256 pixels, the middle of a wider view: what the game asked for)
+    const int left = (ViewWidth - WideView::NativeWidth) / 2 * ScaleFactor;
+    glBlitFramebuffer(left, 0, left + WideView::NativeWidth * ScaleFactor, ScreenH, 0, 0, 256, 192, GL_COLOR_BUFFER_BIT, GL_NEAREST);
 
     glBindFramebuffer(GL_READ_FRAMEBUFFER, DownscaleFramebuffer);
     glReadBuffer(GL_COLOR_ATTACHMENT0);

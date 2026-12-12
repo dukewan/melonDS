@@ -12,8 +12,54 @@ smooth in vec2 fTexcoord;
 
 out vec4 oColor;
 
+// A wider 3D view (游典: 上屏 3D 宽屏; WideView.h): uWideOffset DS pixels of the 3D on each side of its own
+// 256, and whether the sides are shown.
+uniform int uWideOffset;
+uniform int uSides;
+
+// The 3D's pixel there, in DS pixels: 6-bit colour and 5-bit alpha, nothing past the target's edges.
+ivec4 pixel3D(float xpos, float ypos)
+{
+    if ((xpos < float(-uWideOffset)) || (xpos >= float(256 + uWideOffset)))
+        return ivec4(0);
+    return ivec4(texelFetch(_3DTex, ivec2(vec2(xpos + float(uWideOffset), ypos) * float(u3DScale)), 0) * 255.0) >> ivec4(2, 2, 2, 3);
+}
+
+// Beside the DS's 256 pixels: the upper screen's 3D alone, with the line's fades (GPU_Hybrid.cpp, SidesOfLine).
+vec4 side()
+{
+    if ((uSides == 0) || (fTexcoord.y >= 192.0))
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    ivec4 line = ivec4(texelFetch(ScreenTex, ivec2(768, int(fTexcoord.y)), 0));
+    if ((line.y & ((fTexcoord.x < 0.0) ? 1 : 32)) == 0)
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    ivec4 pixel = pixel3D(fTexcoord.x + float(line.w - ((line.z & 128) * 2)), fTexcoord.y);
+    if (pixel.w == 0)
+        pixel = ivec4(0);
+    int fade = (line.y >> 1) & 3;
+    int evy = (line.x >> 5) | (((line.y >> 3) & 3) << 3);
+    if (fade == 2)
+        pixel += (((ivec4(63) - pixel) * evy) + ivec4(8)) >> ivec4(4);
+    else if (fade == 3)
+        pixel -= ((pixel * evy) + ivec4(7)) >> ivec4(4);
+    int master = line.y >> 6;
+    evy = min(line.x & 31, 16);
+    if (master == 1)
+        pixel += ((ivec4(63) - pixel) * evy) >> ivec4(4);
+    else if (master == 2)
+        pixel -= ((pixel * evy) + ivec4(15)) >> ivec4(4);
+    ivec3 rgb = pixel.xyz << ivec3(2);
+    rgb |= rgb >> ivec3(6);
+    return vec4(vec3(rgb) / vec3(255.0), 1.0);
+}
+
 void main()
 {
+    if ((fTexcoord.x < 0.0) || (fTexcoord.x >= 256.0))
+    {
+        oColor = side();
+        return;
+    }
     ivec4 pixel = ivec4(texelFetch(ScreenTex, ivec2(fTexcoord), 0));
 
     ivec4 mbright = ivec4(texelFetch(ScreenTex, ivec2(256*3, int(fTexcoord.y)), 0));
@@ -37,9 +83,7 @@ void main()
             // a 3D pixel may be here: the GPU's, 6-bit colour and 5-bit alpha as the 2D's
             float xpos = fTexcoord.x + _3dxpos;
             float ypos = mod(fTexcoord.y, 192.0);
-            ivec4 _3dpix = ivec4(0);
-            if (xpos >= 0.0 && xpos < 256.0)
-                _3dpix = ivec4(texelFetch(_3DTex, ivec2(vec2(xpos, ypos) * float(u3DScale)), 0) * 255.0) >> ivec4(2,2,2,3);
+            ivec4 _3dpix = pixel3D(xpos, ypos);
 
             if (compmode == 4)
             {

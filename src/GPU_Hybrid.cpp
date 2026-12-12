@@ -23,6 +23,7 @@
 #include <string.h>
 
 #include "NDS.h"
+#include "WideView.h"
 #include "GPU_ColorOp.h"
 #include "OpenGLSupport.h"
 #include "OpenGL_shaders/HybridCompositorVS.h"
@@ -80,6 +81,9 @@ bool HybridRenderer::Init()
         return false;
 
     CompScaleLoc = glGetUniformLocation(CompShader, "u3DScale");
+    CompWideLoc = glGetUniformLocation(CompShader, "uWideOffset");
+    CompSidesLoc = glGetUniformLocation(CompShader, "uSides");
+    CompRatioLoc = glGetUniformLocation(CompShader, "uWideRatio");
     glUseProgram(CompShader);
     glUniform1i(glGetUniformLocation(CompShader, "ScreenTex"), 0);
     glUniform1i(glGetUniformLocation(CompShader, "_3DTex"), 1);
@@ -168,18 +172,26 @@ void HybridRenderer::PostSavestate()
 
 void HybridRenderer::SetRenderSettings(RendererSettings& settings)
 {
-    SetScaleFactor(settings.ScaleFactor);
+    int width = WideView::Sanitize(settings.ViewWidth);
+    GLint largest = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &largest);
+    if (largest > 0 && width * settings.ScaleFactor > largest)
+        width = WideView::NativeWidth;
+    GPU.GPU3D.SetViewWidth(width);
+    SetScaleFactor(settings.ScaleFactor, width);
     auto rend3d = dynamic_cast<GLRenderer3D*>(Rend3D.get());
-    rend3d->SetRenderSettings(settings.ScaleFactor, settings.BetterPolygons);
+    rend3d->SetRenderSettings(settings.ScaleFactor, settings.BetterPolygons, width);
 }
 
-void HybridRenderer::SetScaleFactor(int scale)
+void HybridRenderer::SetScaleFactor(int scale, int viewwidth)
 {
-    if (scale == ScaleFactor)
+    if (scale == ScaleFactor && viewwidth == ViewWidth)
         return;
 
     ScaleFactor = scale;
-    ScreenW = 256 * scale;
+    ViewWidth = viewwidth;
+    SideFrames = 0;
+    ScreenW = ViewWidth * scale;
     ScreenH = 192 * scale;
 
     for (int i = 0; i < 2; i++)
@@ -327,9 +339,42 @@ void HybridRenderer::DrawScanlineA(u32 line, u32* dst)
         break;
     }
 
-    // The line's column for the compositor: master brightness, display mode, the 3D's x offset.
+    // The line's column for the compositor: master brightness, display mode, the 3D's x offset (and how its
+    // sides go on a wider view).
     u32 xpos = GPU.GPU3D.GetRenderXPos();
-    dst[256*3] = GPU.MasterBrightnessA | (dispcnt & 0x30000) | (xpos << 24) | ((xpos & 0x100) << 15);
+    dst[256*3] = GPU.MasterBrightnessA | (dispcnt & 0x30000) | (xpos << 24) | ((xpos & 0x100) << 15) | (ViewWidth != WideView::NativeWidth ? SidesOfLine(line) : 0);
+}
+
+/// How the 3D beside the DS's 256 pixels is drawn on this line (a wider view), for the compositor, in the
+/// column's free bits: 8 the left side shown, 13 the right, 9-10 the fade on the 3D (2 up, 3 down), its
+/// strength in 5-7 and 11-12.
+u32 HybridRenderer::SidesOfLine(u32 line)
+{
+    const GPU2D& a = GPU.GPU2D_A;
+    if (line == 0)
+        SidePixels = 0;
+    // regular display, BG0 on and the 3D's, no forced blank
+    if (!a.Enabled || (a.DispCnt & 0x30188) != 0x10108 || !GPU.ScreensEnabled)
+        return 0;
+
+    if (GPU.ScreenSwap) // engine A on the upper screen
+    {
+        const u32* slot = &Output2D[0][512];
+        for (int i = 0; i < 256; i += 4)
+            if (((slot[i] >> 24) & 0xF) <= 4) SidePixels += 4;
+    }
+
+    // a window that closes over the 3D (a door's, a battle's) closes over its sides too
+    auto* soft = static_cast<SoftRenderer2D*>(Rend2D_A.get());
+    u8 left = soft->WindowAt(0), right = soft->WindowAt(255);
+    u32 sides = ((left & 1) << 8) | ((right & 1) << 13);
+    u32 fade = (a.BlendCnt & 1) ? ((a.BlendCnt >> 6) & 3) : 0;
+    if (fade >= 2 && (left & 0x20))
+    {
+        u32 evy = a.EVY > 16 ? 16 : a.EVY;
+        sides |= (fade << 9) | ((evy & 7) << 5) | ((evy >> 3) << 11);
+    }
+    return sides;
 }
 
 void HybridRenderer::DrawScanlineB(u32 line, u32* dst)
@@ -440,6 +485,17 @@ void HybridRenderer::Composite()
 
     glUseProgram(CompShader);
     glUniform1ui(CompScaleLoc, ScaleFactor);
+
+    // (a menu over the whole 3D: no sides to it either)
+    const bool wide = ViewWidth != WideView::NativeWidth;
+    if (wide && SidePixels >= 256*192/16)
+        SideFrames = SideFrames < SidesAfter ? SideFrames + 1 : SidesAfter;
+    else
+        SideFrames = 0;
+    SidePixels = 0;
+    glUniform1i(CompWideLoc, (ViewWidth - WideView::NativeWidth) / 2);
+    glUniform1i(CompSidesLoc, (wide && SideFrames >= SidesAfter) ? 1 : 0);
+    glUniform1f(CompRatioLoc, (float)ViewWidth / WideView::NativeWidth);
 
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, InputTex);

@@ -62,6 +62,7 @@ public:
     bool GetFramebuffers(void** top, void** bottom) override;
 
     [[nodiscard]] int GetScaleFactor() const noexcept { return ScaleFactor; }
+    [[nodiscard]] int GetViewWidth() const noexcept { return ViewWidth; }
 
 private:
     /// A line of the software composite: val1, val2, val3, then the line's display mode, master
@@ -77,14 +78,24 @@ private:
     int ScaleFactor = 0;
     int ScreenW = 0, ScreenH = 0;
 
+    /// The 3D view's width in DS pixels (WideView.h). Wider than 256: the upper screen gets the 3D on its left
+    /// and right, the 2D in the middle as it is.
+    int ViewWidth = 256;
+    /// Frames in a row with the 3D on the upper screen, and this frame's pixels of it so far. The sides show
+    /// only once it has stayed there [SidesAfter] frames: a game that draws its 3D for one screen then the
+    /// other, taking turns, would have them flash 30 times a second.
+    static constexpr int SidesAfter = 8;
+    int SideFrames = 0, SidePixels = 0;
+
     GLuint CompShader = 0;
-    GLint CompScaleLoc = -1;
+    GLint CompScaleLoc = -1, CompWideLoc = -1, CompSidesLoc = -1, CompRatioLoc = -1;
     GLuint VertexBuffer = 0, VertexArray = 0;
     GLuint InputTex = 0;
     GLuint OutputTex[2] {};
     GLuint OutputFB[2][2] {};
 
-    void SetScaleFactor(int scale);
+    void SetScaleFactor(int scale, int viewwidth);
+    u32 SidesOfLine(u32 line);
     void ClearFramebuffers();
     void DrawScanlineA(u32 line, u32* dst);
     void DrawScanlineB(u32 line, u32* dst);

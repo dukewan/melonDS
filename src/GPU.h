@@ -837,6 +837,9 @@ struct RendererSettings
 
     // "improved polygon splitting" (regular OpenGL renderer)
     bool BetterPolygons;
+
+    // the 3D view's width in DS pixels, 256..768 (HybridRenderer: WideView.h); the others draw the DS's own
+    int ViewWidth = 256;
 };
 
 class Renderer

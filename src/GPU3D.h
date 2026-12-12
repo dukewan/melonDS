@@ -106,6 +106,10 @@ public:
     void VBlank() noexcept;
 
     void SetRenderXPos(u16 xpos, u16 mask) noexcept;
+
+    /// The 3D view's width in DS pixels (WideView.h): 256, the DS's own, unless a renderer widens it.
+    void SetViewWidth(int width) noexcept;
+    [[nodiscard]] int GetViewWidth() const noexcept { return ViewWidth; }
     [[nodiscard]] u16 GetRenderXPos() const noexcept { return RenderXPos; }
 
     void WriteToGXFIFO(u32 val) noexcept;
@@ -262,6 +266,8 @@ public:
     bool RenderFrameIdentical = false; // not part of the hardware state, don't serialize
 
     u16 RenderXPos = 0;
+
+    int ViewWidth = 256; // the renderer's, not part of the hardware state: not serialized, kept over a reset
 
     bool AbortFrame = false;
 
