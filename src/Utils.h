@@ -32,6 +32,25 @@ namespace melonDS
 /// If \c data is \c nullptr, returns <tt>{nullptr, 0}</tt>.
 /// Otherwise, return a copy of \c data with zero-padding to the next power of 2.
 /// @post \c data is \c nullptr, even if it doesn't need to be copied.
+/// Frees a \c ROMData: the heap's, or a file mapped by \c MapROM (游典).
+struct ROMDeleter
+{
+    size_t Mapped = 0; ///< bytes to munmap, 0 for memory from new[]
+    ROMDeleter() noexcept = default;
+    explicit ROMDeleter(size_t mapped) noexcept : Mapped(mapped) {}
+    ROMDeleter(const std::default_delete<u8[]>&) noexcept {}
+    void operator()(u8* data) const noexcept;
+};
+
+/// A cart's ROM. Any std::unique_ptr<u8[]> moves into one.
+using ROMData = std::unique_ptr<u8[], ROMDeleter>;
+
+/// Maps \c path (a ROM of exactly \c len bytes) privately, padded with zeros to a power of two as
+/// \c PadToPowerOf2 does: nothing is read or copied until the game asks for it, and the system can drop
+/// what it has read without swapping it. Writes stay in memory, never in the file.
+/// @returns the data and its padded length, or {nullptr, 0} where it can't be mapped.
+std::pair<ROMData, u32> MapROM(const char* path, u32 len) noexcept;
+
 std::pair<std::unique_ptr<u8[]>, u32> PadToPowerOf2(std::unique_ptr<u8[]>&& data, u32 len) noexcept;
 
 std::pair<std::unique_ptr<u8[]>, u32> PadToPowerOf2(const u8* data, u32 len) noexcept;

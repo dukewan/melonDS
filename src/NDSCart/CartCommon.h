@@ -22,6 +22,7 @@
 #include <memory>
 
 #include "../types.h"
+#include "../Utils.h"
 #include "../Savestate.h"
 #include "../NDS_Header.h"
 #include "../ROMList.h"
@@ -51,7 +52,7 @@ class CartCommon
 {
 public:
     CartCommon(const u8* rom, u32 len, u32 chipid, bool badDSiDump, ROMListEntry romparams, CartType type, void* userdata);
-    CartCommon(std::unique_ptr<u8[]>&& rom, u32 len, u32 chipid, bool badDSiDump, ROMListEntry romparams, CartType type, void* userdata);
+    CartCommon(ROMData&& rom, u32 len, u32 chipid, bool badDSiDump, ROMListEntry romparams, CartType type, void* userdata);
     virtual ~CartCommon();
 
     [[nodiscard]] u32 Type() const { return CartType; };
@@ -95,7 +96,7 @@ protected:
 
     bool ResetState;
 
-    std::unique_ptr<u8[]> ROM = nullptr;
+    ROMData ROM = nullptr;
     u32 ROMLength = 0;
     u32 ROMMask = 0;
     u32 ChipID = 0;

@@ -378,6 +378,8 @@ bool ValidateROM(u32 romlen, NDSHeader& header)
     return true;
 }
 
+static std::unique_ptr<CartCommon> ParsePadded(ROMData&& cartrom, u32 cartromsize, u32 romlen, void* userdata, std::optional<NDSCartArgs>&& args);
+
 std::unique_ptr<CartCommon> ParseROM(const u8* romdata, u32 romlen, void* userdata, std::optional<NDSCartArgs>&& args)
 {
     return ParseROM(CopyToUnique(romdata, romlen), romlen, userdata, std::move(args));
@@ -404,7 +406,22 @@ std::unique_ptr<CartCommon> ParseROM(std::unique_ptr<u8[]>&& romdata, u32 romlen
     }
 
     auto [cartrom, cartromsize] = PadToPowerOf2(std::move(romdata), romlen);
+    return ParsePadded(std::move(cartrom), cartromsize, romlen, userdata, std::move(args));
+}
 
+std::unique_ptr<CartCommon> ParseROMFile(const char* path, u32 romlen, void* userdata, std::optional<NDSCartArgs>&& args)
+{
+    if (romlen < 0x1000 || romlen > 512*1024*1024)
+        return nullptr;
+
+    auto [cartrom, cartromsize] = MapROM(path, romlen);
+    if (cartrom == nullptr)
+        return nullptr;
+    return ParsePadded(std::move(cartrom), cartromsize, romlen, userdata, std::move(args));
+}
+
+static std::unique_ptr<CartCommon> ParsePadded(ROMData&& cartrom, u32 cartromsize, u32 romlen, void* userdata, std::optional<NDSCartArgs>&& args)
+{
     NDSHeader header {};
     memcpy(&header, cartrom.get(), sizeof(header));
 

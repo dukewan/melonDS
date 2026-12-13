@@ -18,6 +18,13 @@
 
 #include "Utils.h"
 
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
 #include <string.h>
 
 namespace melonDS
@@ -62,5 +69,49 @@ std::unique_ptr<u8[]> CopyToUnique(const u8* data, u32 len) noexcept
     auto newdata = std::make_unique<u8[]>(len);
     memcpy(newdata.get(), data, len);
     return newdata;
+}
+
+void ROMDeleter::operator()(u8* data) const noexcept
+{
+#ifndef _WIN32
+    if (Mapped)
+    {
+        munmap(data, Mapped);
+        return;
+    }
+#endif
+    delete[] data;
+}
+
+std::pair<ROMData, u32> MapROM(const char* path, u32 len) noexcept
+{
+#ifndef _WIN32
+    if (path == nullptr || len == 0 || len > 0x80000000u)
+        return {nullptr, 0};
+
+    u32 newlen = 1;
+    while (newlen < len)
+        newlen <<= 1;
+
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return {nullptr, 0};
+
+    struct stat info {};
+    void* base = MAP_FAILED;
+    if (fstat(fd, &info) == 0 && info.st_size == (off_t)len)
+        base = mmap(nullptr, newlen, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (base != MAP_FAILED && mmap(base, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED, fd, 0) == MAP_FAILED)
+    {
+        munmap(base, newlen);
+        base = MAP_FAILED;
+    }
+    close(fd);
+    if (base == MAP_FAILED)
+        return {nullptr, 0};
+    return {ROMData(static_cast<u8*>(base), ROMDeleter(newlen)), newlen};
+#else
+    return {nullptr, 0};
+#endif
 }
 }
