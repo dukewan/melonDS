@@ -380,6 +380,43 @@ bool ValidateROM(u32 romlen, NDSHeader& header)
 
 static std::unique_ptr<CartCommon> ParsePadded(ROMData&& cartrom, u32 cartromsize, u32 romlen, void* userdata, std::optional<NDSCartArgs>&& args);
 
+// 游典: a ROM whose game code isn't in the list (a translation or a hack given a region or a code of its own) had an
+// 8 KB EEPROM assumed: Pokémon Black / White, which keep 512 KB, then can't save at all (「备份技能故障」). The same
+// game of another region keeps its saves the same way (its first three letters, the fourth the region): the save type
+// most of those have. Else the Pokémon games by their title. [ir]: the card talks through the infrared chip, which the
+// code's first letter (I) would have said. False: nothing known of it.
+static bool GuessSaveMemType(u32 gamecode, const char* title, u32& type, bool& ir)
+{
+    u32 counts[11] {};
+    for (size_t i = 0; i < ROMListEntryCount; i++)
+    {
+        if ((ROMList[i].GameCode & 0xFFFFFF) == (gamecode & 0xFFFFFF) && ROMList[i].SaveMemType <= 10)
+            counts[ROMList[i].SaveMemType]++;
+    }
+    u32 best = 0;
+    for (u32 t = 1; t <= 10; t++)
+        if (counts[t] > 0 && counts[t] >= counts[best]) best = t;
+    if (counts[best] > 0)
+    {
+        type = best;
+        return true;
+    }
+
+    static constexpr struct { const char* Title; bool IR; } pokemon[] = {
+        {"POKEMON B", true}, {"POKEMON W", true}, {"POKEMON B2", true}, {"POKEMON W2", true},
+        {"POKEMON HG", true}, {"POKEMON SS", true},
+        {"POKEMON D", false}, {"POKEMON P", false}, {"POKEMON PL", false},
+    };
+    for (const auto& game : pokemon)
+    {
+        if (strncmp(title, game.Title, 12) != 0) continue;
+        type = 6; // FLASH 512k
+        ir = game.IR;
+        return true;
+    }
+    return false;
+}
+
 std::unique_ptr<CartCommon> ParseROM(const u8* romdata, u32 romlen, void* userdata, std::optional<NDSCartArgs>&& args)
 {
     return ParseROM(CopyToUnique(romdata, romlen), romlen, userdata, std::move(args));
@@ -446,6 +483,7 @@ static std::unique_ptr<CartCommon> ParsePadded(ROMData&& cartrom, u32 cartromsiz
 
     bool homebrew = header.IsHomebrew();
 
+    bool guessedir = false;
     ROMListEntry romparams {};
     if (!ReadROMParams(gamecode, &romparams))
     {
@@ -457,7 +495,12 @@ static std::unique_ptr<CartCommon> ParsePadded(ROMData&& cartrom, u32 cartromsiz
         if (homebrew)
             romparams.SaveMemType = 0; // no saveRAM for homebrew
         else
-            romparams.SaveMemType = 2; // assume EEPROM 64k (TODO FIXME)
+        {
+            if (GuessSaveMemType(gamecode, gametitle, romparams.SaveMemType, guessedir))
+                Log(LogLevel::Info, "Save type %u guessed\n", romparams.SaveMemType);
+            else
+                romparams.SaveMemType = 2; // assume EEPROM 64k (TODO FIXME)
+        }
     }
 
     if (romparams.ROMSize != romlen)
@@ -493,6 +536,8 @@ static std::unique_ptr<CartCommon> ParsePadded(ROMData&& cartrom, u32 cartromsiz
         else
             irversion = 2; // Pokémon HG/SS, B/W, B2/W2
     }
+    else if (guessedir)
+        irversion = 2;
 
     std::unique_ptr<CartCommon> cart;
     std::unique_ptr<u8[]> sram = args ? std::move(args->SRAM) : nullptr;

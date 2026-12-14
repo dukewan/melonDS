@@ -117,14 +117,23 @@ void CartRetail::DoSavestate(Savestate* file)
     u32 oldlen = SRAMLength;
 
     file->Var32(&SRAMLength);
-    if (SRAMLength != oldlen)
+    // 游典: a state made while the save was taken for a smaller one (NDSCart.cpp, GuessSaveMemType): the card keeps its
+    // own size and what's on it, or a game that can save now couldn't again after such a state.
+    bool keep = !file->Saving && SRAMLength > 0 && SRAMLength < oldlen;
+    if (keep)
+    {
+        auto old = std::make_unique<u8[]>(SRAMLength);
+        file->VarArray(old.get(), SRAMLength);
+        SRAMLength = oldlen;
+    }
+    else if (SRAMLength != oldlen)
     {
         Log(LogLevel::Warn, "savestate: VERY BAD!!!! SRAM LENGTH DIFFERENT. %d -> %d\n", oldlen, SRAMLength);
         Log(LogLevel::Warn, "oh well. loading it anyway. adsfgdsf\n");
 
         SRAM = SRAMLength ? std::make_unique<u8[]>(SRAMLength) : nullptr;
     }
-    if (SRAMLength)
+    if (SRAMLength && !keep)
     {
         file->VarArray(SRAM.get(), SRAMLength);
     }
